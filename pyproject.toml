@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doc-assistant"
+version = "0.1.0"
+description = "Perguntas e respostas sobre PDFs, com OCR e RAG"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9", "python-dotenv>=1.0",
+  "pypdfium2>=4.30", "pytesseract>=0.3.10", "pillow>=10", "numpy>=1.26",
+  "sentence-transformers>=3.0", "google-genai>=3.12", "httpx2>=2.13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "reportlab>=4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+doc_assistant = ["web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

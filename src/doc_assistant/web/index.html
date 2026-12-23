@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistente de Documentos</title>
+<style>
+:root{
+  --ink:#0e1221;--muted:#54646f;--line:#d3dfe6;--card:#fff;--soft:#f2f7fa;
+  --accent:#00679a;--mine:#00396d;--bright:#00ffff;--ocr:#8a4b08;--ocr-bg:#fdf0dc;--err:#a32020;
+  /* fundo e menu */
+  --back:linear-gradient(160deg,#0e1221 10%,#004c68 70%,#00679a);--menu:linear-gradient(#fff 45%,#ecf5fa);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:grid;grid-template-columns:300px minmax(0,1fr);font:16px/1.55 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:var(--back)}
+h1{margin:0;font-size:19px}h2{margin:0;font-size:16px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--bright);background:var(--bright);color:var(--ink);font-weight:600;padding:10px 20px}
+button:hover:not(:disabled){filter:brightness(.93)}
+button:disabled{opacity:.55;cursor:wait}
+:focus-visible{outline:3px solid #35a7d8;outline-offset:2px}
+a{color:var(--accent)}
+small{color:var(--muted);font-size:13.5px;display:block}
+.x{background:none;border:0;font-weight:400;color:var(--muted);padding:2px 6px;font-size:14px;text-decoration:underline}
+
+/* Menu de documentos */
+aside{background:var(--menu);padding:24px 20px;overflow-y:auto}
+.intro{margin:4px 0 24px;color:var(--muted);font-size:14.5px}
+.drop{display:block;margin-top:12px;border:2px dashed #7fb3cd;border-radius:10px;padding:18px 12px;text-align:center;cursor:pointer;background:var(--soft)}
+.drop.over,.drop:focus-within{border-color:var(--accent);background:#e2f1f8}
+.drop span{color:var(--muted);font-size:13.5px;display:block}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+#status{margin:10px 0;font-size:14px;color:var(--muted)}#status:empty{margin:6px 0}#status.err{color:var(--err)}
+#docs{list-style:none;margin:0;padding:0}
+#docs li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
+#docs div{overflow-wrap:anywhere}
+#docs small,#docs .x{color:var(--muted)}
+#docs .x{padding:2px 0;font-size:13.5px}
+
+#menu{display:none}
+
+/* Conversa */
+main{padding:24px;min-height:0;display:flex;justify-content:center}
+.chat{width:100%;max-width:860px;display:flex;flex-direction:column;background:var(--card);border-radius:14px;overflow:hidden;box-shadow:0 10px 36px rgb(0 0 0/.35)}
+.bar{display:flex;justify-content:space-between;align-items:center;min-height:56px;padding:12px 24px;border-bottom:1px solid var(--line)}
+#log{flex:1;min-height:0;overflow-y:auto;padding:24px;display:flex;flex-direction:column;gap:18px}
+#log:focus-visible{outline-offset:-3px}
+#log>*{flex:none;max-width:82%;overflow-wrap:anywhere}
+.q{align-self:flex-end;background:var(--mine);color:#fff;padding:10px 16px;border-radius:14px 14px 3px 14px}
+.a{align-self:flex-start;background:var(--soft);border:1px solid var(--line);border-radius:14px 14px 14px 3px;padding:12px 18px}
+.a .text{white-space:pre-wrap}
+.a.err .text{color:var(--err)}
+.src{border-top:1px solid var(--line);margin:12px 0 8px;padding-top:10px;font-size:15px}
+.src p{margin:8px 0}
+summary{cursor:pointer;color:var(--muted);font-size:14px;margin-top:4px}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:4px;margin-left:6px}
+.tag.ocr{background:var(--ocr-bg);color:var(--ocr)}
+form{display:flex;gap:12px;padding:16px 24px;border-top:1px solid var(--line)}
+form input{flex:1;min-width:0;font:inherit;padding:11px 14px;border:1px solid #93abb8;border-radius:8px;background:#fff}
+
+/* Celular e tablet em pé: os documentos viram um menu que abre e fecha */
+@media(max-width:760px){
+  body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  aside{padding:10px 14px;max-height:70dvh}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  h1{font-size:17px}
+  #menu{display:block;padding:9px 14px;font-size:15px;background:none;border-color:var(--accent);color:var(--accent);white-space:nowrap}
+  #panel,#panel>.intro,#panel>h2{display:none}
+  .open #panel{display:block}
+  #docs .x,.bar .x{padding:8px 0}
+  main{padding:10px}
+  .bar{padding:6px 14px;min-height:48px}
+  #log{padding:16px 12px;gap:14px}
+  #log>*{max-width:92%}
+  form{padding:10px 12px;gap:8px}
+  form button{padding:10px 14px}
+}
+</style>
+</head>
+<body>
+<aside id="side" aria-label="Documentos">
+  <div class="top"><h1>Assistente de Documentos</h1><button id="menu" type="button" aria-expanded="false" aria-controls="panel">Documentos</button></div>
+  <div id="panel">
+    <p class="intro">Pergunte aos seus PDFs, inclusive os escaneados, e veja de onde veio a resposta.</p>
+    <h2>Documentos</h2>
+    <label class="drop" id="drop"><input type="file" id="file" accept="application/pdf" multiple>Escolha ou arraste PDFs<span>Até 15 MB e 100 páginas cada</span></label>
+    <div id="status" role="status"></div>
+    <ul id="docs"></ul>
+  </div>
+</aside>
+<main>
+  <section class="chat" aria-label="Conversa">
+    <div class="bar"><h2>Conversa</h2><button class="x" id="clear" type="button">Limpar conversa</button></div>
+    <div id="log" role="log" tabindex="0" aria-label="Perguntas e respostas"></div>
+    <form id="form"><input id="q" aria-label="Sua pergunta" required minlength="2" maxlength="500" autocomplete="off" placeholder="Ex.: qual é o prazo para pedir férias?"><button id="send">Perguntar</button></form>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+// textContent em tudo: conteúdo de documento nunca é interpretado como HTML.
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+const n = (q, one, many) => `${q} ${q === 1 ? one : many}`
+const status = (text, err) => { $('status').textContent = text; $('status').className = err ? 'err' : '' }
+
+async function api(path, options) {
+  let res
+  try { res = await fetch(path, options) } catch { throw new Error('Sem conexão com o servidor.') }
+  if (res.status === 204) return null
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : 'Algo deu errado. Veja o log do servidor.')
+  return body
+}
+
+function openMenu(open) {
+  $('side').classList.toggle('open', open)
+  $('menu').setAttribute('aria-expanded', open)
+}
+$('menu').onclick = () => openMenu(!$('side').classList.contains('open'))
+
+async function loadDocs() {
+  const docs = await api('/api/documents')
+  $('menu').textContent = `Documentos (${docs.length})`
+  if (!docs.length) openMenu(true)
+  $('docs').replaceChildren(...docs.map(d => {
+    const li = el('li'), info = el('div', '', d.name), del = el('button', 'x', 'Remover')
+    info.append(el('small', '', `${n(d.pages, 'página', 'páginas')}, ${d.ocr_pages} com OCR, ${n(d.chunks, 'trecho', 'trechos')}`))
+    del.setAttribute('aria-label', `Remover ${d.name}`)
+    del.onclick = async () => { try { await api(`/api/documents/${d.id}`, { method: 'DELETE' }); await loadDocs() } catch (e) { status(e.message, true) } }
+    li.append(info, del)
+    return li
+  }))
+}
+
+async function upload(files) {
+  const errors = []
+  let last = ''
+  $('file').disabled = true
+  for (const file of files) {
+    status(`Lendo ${file.name}…`)
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const r = await api('/api/documents', { method: 'POST', body: form })
+      last = r.from_cache ? `${r.name} já estava na base.` : `${r.name} adicionado.`
+    } catch (e) { errors.push(`${file.name}: ${e.message}`) }
+  }
+  $('file').disabled = false
+  $('file').value = ''
+  status(errors.join(' ') || last, errors.length)
+  await loadDocs().catch(e => status(e.message, true))
+}
+
+// O histórico é só da tela: cada pergunta é respondida sozinha, sem as anteriores.
+let turns = []
+try { turns = JSON.parse(sessionStorage.getItem('turns')) || [] } catch {}
+const saveTurns = () => { try { sessionStorage.setItem('turns', JSON.stringify(turns)) } catch {} }
+
+// Cumprimento não é pergunta sobre documento: respondemos aqui, sem gastar tokens.
+const GREETING = /^(oi+e?|ola|opa|e ai|bom dia|boa tarde|boa noite)([ ,]+(tudo bem|pessoal))?[ !.?]*$/
+const isGreeting = text => GREETING.test(text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+const WELCOME = 'Oi! Pergunte algo sobre os seus documentos e eu mostro a resposta com a página de onde ela saiu.'
+const localAnswer = text => ({ text, hits: [] })
+
+async function getAnswer(question) {
+  if (isGreeting(question)) return localAnswer(WELCOME)
+  if (question.length < 3) return localAnswer('Escreva uma pergunta um pouco mais completa.')
+  return api('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) })
+}
+
+function answerBubble({ answer: a, error }) {
+  if (error || !a) { const e = el('div', error ? 'a err' : 'a'); e.append(el('div', 'text', error || 'Procurando nos documentos…')); return e }
+  const box = el('div', 'a')
+  box.append(el('div', 'text', a.text))
+  for (const { chunk, score } of a.hits) {
+    const card = el('div', 'src'), link = el('a', '', `${chunk.document_name}, página ${chunk.page}`)
+    link.href = `/api/documents/${chunk.document_id}/file#page=${chunk.page}`
+    link.target = '_blank'
+    card.append(link)
+    if (chunk.source === 'ocr') card.append(el('span', 'tag ocr', `OCR, confiança ${Math.round(chunk.ocr_confidence)}%`))
+    const details = el('details')
+    details.append(el('summary', '', 'Ver trecho'), el('p', '', chunk.text), el('small', '', `Similaridade ${score.toFixed(2)}`))
+    card.append(details)
+    box.append(card)
+  }
+  if (a.input_tokens) box.append(el('small', '', `Tokens: ${a.input_tokens} de entrada, ${a.output_tokens} de saída`))
+  return box
+}
+
+function addTurn(turn) {
+  const bubble = answerBubble(turn)
+  $('log').append(el('div', 'q', turn.question), bubble)
+  $('log').scrollTop = $('log').scrollHeight
+  return bubble
+}
+
+function drawLog() {
+  $('log').replaceChildren(answerBubble({ answer: localAnswer(WELCOME) }))
+  turns.forEach(addTurn)
+  $('clear').hidden = !turns.length
+}
+
+$('clear').onclick = () => { turns = []; saveTurns(); drawLog(); $('q').focus() }
+$('file').onchange = e => upload([...e.target.files])
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over') }
+$('drop').ondragleave = () => $('drop').classList.remove('over')
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); if (!$('file').disabled) upload([...e.dataTransfer.files]) }
+$('form').onsubmit = async e => {
+  e.preventDefault()
+  if ($('send').disabled) return
+  const turn = { question: $('q').value.trim() }, pending = addTurn(turn)
+  openMenu(false)
+  $('q').value = ''
+  $('send').disabled = $('clear').disabled = true
+  try { turn.answer = await getAnswer(turn.question) }
+  catch (err) { turn.error = err.message }
+  const done = answerBubble(turn)
+  pending.replaceWith(done)
+  done.previousElementSibling.scrollIntoView({ block: 'nearest' })
+  done.scrollIntoView({ block: 'nearest' })
+  turns.push(turn)
+  saveTurns()
+  $('clear').hidden = $('send').disabled = $('clear').disabled = false
+  $('q').focus()
+}
+drawLog()
+loadDocs().catch(e => status(e.message, true))
+</script>
+</body>
+</html>
