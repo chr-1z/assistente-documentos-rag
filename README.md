@@ -15,7 +15,7 @@ flowchart LR
   subgraph Alimentar a base
     A[PDF] --> B{Página tem texto?}
     B -- sim --> D[Trechos]
-    B -- não --> C[OCR Tesseract] --> D
+    B -- não --> G[Conserta a imagem] --> C[OCR Tesseract] --> D
     D --> E[Embeddings locais] --> F[(SQLite)]
   end
   subgraph Responder
@@ -28,7 +28,7 @@ flowchart LR
 |---|---|---|
 | Entrada | `cli.py`, `api/app.py`, `web/index.html` | Comandos, rotas HTTP e tela |
 | Serviço | `service.py` | Coordena as etapas; não conhece HTTP |
-| Ingestão | `ingestion/extractors.py`, `ingestion/chunking.py` | Texto, OCR e divisão em trechos |
+| Ingestão | `ingestion/extractors.py`, `ingestion/imaging.py`, `ingestion/chunking.py` | Texto, conserto da imagem, OCR e divisão em trechos |
 | Conhecimento | `knowledge/embedder.py`, `knowledge/store.py` | Vetores, metadados e busca |
 | LLM | `llm/gemini.py` | Único ponto que chama o Gemini |
 
@@ -65,9 +65,27 @@ python -m doc_assistant ask "Qual é o valor mensal do contrato?"
 
 Testes: `python -m pytest`
 
+## Qualidade do OCR
+
+`python scripts/medir_ocr.py` gera 3 páginas fictícias (carta, duas colunas e tabela), aplica 10 defeitos e compara a leitura com o texto certo.
+
+| Dados lidos corretamente | Antes | Depois |
+|---|---|---|
+| Todas as páginas | 80 de 150 | 131 de 150 |
+| Carta e duas colunas | 54 de 100 | 99 de 100 |
+| Tabela | 26 de 50 | 32 de 50 |
+
+- **A confiança não basta.** Antes do conserto, a carta apagada saiu com 81% de erro e 93% de confiança: o Tesseract acertou o que leu e pulou o resto. Por isso a imagem é consertada antes, em vez de só confiar no alerta.
+- **Tabelas continuam fracas.** Em algumas, endireitar a página até aumentou o erro.
+- As páginas são artificiais e serviram para o ajuste. Os números comparam versões do código, não preveem o acerto em documentos reais.
+
 ## Decisões
 
 - **OCR por página:** só roda onde não há texto, porque é a etapa mais lenta.
+- **Imagem consertada antes do OCR:** clareia fundo escuro, endireita página inclinada e testa outras posições quando a confiança é baixa. Página boa não é alterada.
+- **Carimbo digital não engana:** se a página é uma foto com pouco texto digital por cima, ela passa pelo OCR mesmo assim.
+- **Leitura ruim vira alerta:** página com confiança abaixo de 70% aparece como "para conferir" no envio, na lista e na fonte da resposta.
+- **Mesmo nome é nova versão:** o arquivo novo substitui o antigo, mas só depois de processado com sucesso. Dois documentos diferentes com o mesmo nome também se substituem.
 - **Cache por conteúdo:** o SHA-256 do arquivo evita repetir OCR e embeddings.
 - **Economia de tokens:** só os trechos mais próximos vão ao LLM. Sem trecho relevante, ele nem é chamado.
 - **Resposta verificável:** o LLM devolve JSON com os trechos usados. Fonte inexistente é rejeitada.
@@ -81,7 +99,8 @@ Testes: `python -m pytest`
 - `MIN_SCORE` (0,25) é um valor inicial. Falta calibrá-lo com um conjunto de perguntas e respostas esperadas.
 - A busca é só semântica. Somar busca por palavra-chave ajudaria com códigos e números.
 - A busca percorre todos os trechos; volume grande pede um índice vetorial.
-- A confiança do OCR é exibida, mas ainda não gera revisão humana quando é baixa. Como é a média da página, uma única palavra errada pode passar despercebida.
+- O alerta de leitura ruim usa a média da página: uma palavra errada, ou uma linha que o OCR pulou, pode passar despercebida. O limite de 70% precisa ser recalibrado com documentos reais.
+- Tabelas pedem uma ferramenta com análise de layout, como o Docling.
 - Cada pergunta é respondida sozinha, sem considerar as anteriores.
 - O processamento ocorre durante o upload. Em produção, iria para uma fila.
 - Não há login: o servidor atende só a própria máquina.

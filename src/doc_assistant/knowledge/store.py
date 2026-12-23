@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..models import Chunk, IngestResult, SearchHit
+from ..models import REVIEW_BELOW, Chunk, IngestResult, SearchHit
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -79,9 +79,19 @@ class KnowledgeStore:
     def list_documents(self) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT id, name, pages, ocr_pages, chunks FROM documents ORDER BY created_at, name"
+                "SELECT id, name, pages, ocr_pages, chunks, "
+                "(SELECT COUNT(DISTINCT page) FROM chunks c WHERE c.document_id = d.id "
+                " AND ocr_confidence < ?) AS review_pages "
+                "FROM documents d ORDER BY created_at, name",
+                (REVIEW_BELOW,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def other_versions(self, doc: IngestResult) -> list[str]:
+        """Outros documentos com o mesmo nome."""
+        with self._connect() as db:
+            rows = db.execute("SELECT id FROM documents WHERE name = ? AND id <> ?", (doc.name, doc.document_id))
+            return [r["id"] for r in rows]
 
     def delete(self, document_id: str) -> bool:
         with self._connect() as db:

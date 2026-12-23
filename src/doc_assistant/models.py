@@ -1,6 +1,10 @@
 """Objetos que circulam entre as camadas."""
 from dataclasses import dataclass, field
 
+# Confiança média do OCR abaixo disto pede conferência humana. Valor inicial, medido em
+# páginas de teste (scripts/medir_ocr.py); com documentos reais, precisa ser recalibrado.
+REVIEW_BELOW = 70
+
 
 @dataclass
 class PageText:
@@ -18,6 +22,10 @@ class Chunk:
     text: str
     source: str
     ocr_confidence: float | None = None
+    needs_review: bool = field(init=False)
+
+    def __post_init__(self):
+        self.needs_review = self.ocr_confidence is not None and self.ocr_confidence < REVIEW_BELOW
 
     def text_for_embedding(self) -> str:
         """Enriquecimento: o vetor também carrega o nome do documento.
@@ -42,6 +50,8 @@ class IngestResult:
     ocr_pages: int
     chunks: int
     from_cache: bool
+    review_pages: int = 0  # páginas de OCR com confiança baixa
+    replaced: bool = False  # entrou no lugar de um arquivo com o mesmo nome
 
 
 @dataclass
