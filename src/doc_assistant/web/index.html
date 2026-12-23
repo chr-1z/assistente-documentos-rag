@@ -30,7 +30,12 @@ aside{background:var(--menu);padding:24px 20px;overflow-y:auto}
 .drop.over,.drop:focus-within{border-color:var(--accent);background:#e2f1f8}
 .drop span{color:var(--muted);font-size:13.5px;display:block}
 .drop input{position:absolute;opacity:0;width:1px;height:1px}
-#status{margin:10px 0;font-size:14px;color:var(--muted)}#status:empty{margin:6px 0}#status.err{color:var(--err)}
+/* Avisos no rodapé do menu: o mais novo entra embaixo e empurra os outros para cima */
+#notices{position:fixed;z-index:2;left:16px;bottom:20px;width:268px;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.notice{padding:11px 14px;border:1px solid;border-radius:10px;text-align:center;font-size:14.5px;font-weight:600;line-height:1.4;overflow-wrap:anywhere;box-shadow:0 4px 14px rgb(14 18 33/.14)}
+.notice.busy{background:#e2f1f8;border-color:#9cc9de;color:#004c68}
+.notice.ok{background:#ddf5e4;border-color:#8fd0a4;color:#14532d}
+.notice.removed,.notice.err{background:#fde4e4;border-color:#eba9a9;color:#8f1a1a}
 #docs{list-style:none;margin:0;padding:0}
 #docs li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
 #docs div{overflow-wrap:anywhere}
@@ -74,6 +79,8 @@ form input{flex:1;min-width:0;font:inherit;padding:11px 14px;border:1px solid #9
   #log>*{max-width:92%}
   form{padding:10px 12px;gap:8px}
   form button{padding:10px 14px}
+  /* logo acima do campo de pergunta, no meio da tela */
+  #notices{left:0;right:0;margin:auto;bottom:92px;width:min(340px,calc(100% - 32px))}
 }
 </style>
 </head>
@@ -84,9 +91,9 @@ form input{flex:1;min-width:0;font:inherit;padding:11px 14px;border:1px solid #9
     <p class="intro">Pergunte aos seus PDFs, inclusive os escaneados, e veja de onde veio a resposta.</p>
     <h2>Documentos</h2>
     <label class="drop" id="drop"><input type="file" id="file" accept="application/pdf" multiple>Escolha ou arraste PDFs<span>Até 15 MB e 100 páginas cada</span></label>
-    <div id="status" role="status"></div>
     <ul id="docs"></ul>
   </div>
+  <div id="notices" role="status" aria-atomic="false"></div>
 </aside>
 <main>
   <section class="chat" aria-label="Conversa">
@@ -100,7 +107,43 @@ const $ = id => document.getElementById(id)
 // textContent em tudo: conteúdo de documento nunca é interpretado como HTML.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
 const n = (q, one, many) => `${q} ${q === 1 ? one : many}`
-const status = (text, err) => { $('status').textContent = text; $('status').className = err ? 'err' : '' }
+
+const NOTICE_MS = 10000, MAX_NOTICES = 4
+const slide = (node, frames) => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  return node.animate(frames, { duration: still ? 0 : 280, easing: 'ease-out' }).finished.catch(() => {})
+}
+
+// Muda a pilha e desliza cada aviso do lugar antigo até o novo.
+function restack(change) {
+  const before = new Map([...$('notices').children].map(c => [c, c.getBoundingClientRect().top]))
+  change()
+  for (const [node, top] of before) {
+    const moved = top - node.getBoundingClientRect().top
+    if (node.isConnected && moved) slide(node, [{ transform: `translateY(${moved}px)` }, { transform: 'none' }])
+  }
+}
+
+async function dismiss(node) {
+  clearTimeout(node.timer)
+  await slide(node, [{ opacity: 1 }, { opacity: 0 }])
+  restack(() => node.remove())
+}
+
+// kind: "ok", "removed" e "err" somem sozinhos; "busy" fica até ser atualizado com o resultado.
+function notify(text, kind, node) {
+  if (node?.isConnected) restack(() => { node.textContent = text; node.className = `notice ${kind}` })
+  else {
+    node = el('div', `notice ${kind}`, text)
+    restack(() => {
+      $('notices').append(node)
+      while ($('notices').children.length > MAX_NOTICES) { clearTimeout($('notices').firstChild.timer); $('notices').firstChild.remove() }
+    })
+    slide(node, [{ transform: 'translateY(100%)', opacity: 0 }, { transform: 'none', opacity: 1 }])
+  }
+  if (kind !== 'busy') node.timer = setTimeout(dismiss, NOTICE_MS, node)
+  return node
+}
 
 async function api(path, options) {
   let res
@@ -125,29 +168,32 @@ async function loadDocs() {
     const li = el('li'), info = el('div', '', d.name), del = el('button', 'x', 'Remover')
     info.append(el('small', '', `${n(d.pages, 'página', 'páginas')}, ${d.ocr_pages} com OCR, ${n(d.chunks, 'trecho', 'trechos')}`))
     del.setAttribute('aria-label', `Remover ${d.name}`)
-    del.onclick = async () => { try { await api(`/api/documents/${d.id}`, { method: 'DELETE' }); await loadDocs() } catch (e) { status(e.message, true) } }
+    del.onclick = async () => {
+      try {
+        await api(`/api/documents/${d.id}`, { method: 'DELETE' })
+        await loadDocs()
+        notify(`${d.name} removido.`, 'removed')
+      } catch (e) { notify(e.message, 'err') }
+    }
     li.append(info, del)
     return li
   }))
 }
 
 async function upload(files) {
-  const errors = []
-  let last = ''
   $('file').disabled = true
   for (const file of files) {
-    status(`Lendo ${file.name}…`)
+    const notice = notify(`Lendo ${file.name}…`, 'busy')
     const form = new FormData()
     form.append('file', file)
     try {
       const r = await api('/api/documents', { method: 'POST', body: form })
-      last = r.from_cache ? `${r.name} já estava na base.` : `${r.name} adicionado.`
-    } catch (e) { errors.push(`${file.name}: ${e.message}`) }
+      await loadDocs()
+      notify(r.from_cache ? `${r.name} já estava na base.` : `${r.name} adicionado.`, 'ok', notice)
+    } catch (e) { notify(`${file.name}: ${e.message}`, 'err', notice) }
   }
   $('file').disabled = false
   $('file').value = ''
-  status(errors.join(' ') || last, errors.length)
-  await loadDocs().catch(e => status(e.message, true))
 }
 
 // O histórico é só da tela: cada pergunta é respondida sozinha, sem as anteriores.
@@ -267,7 +313,7 @@ $('form').onsubmit = async e => {
   $('q').focus()
 }
 drawLog()
-loadDocs().catch(e => status(e.message, true))
+loadDocs().catch(e => notify(e.message, 'err'))
 </script>
 </body>
 </html>
