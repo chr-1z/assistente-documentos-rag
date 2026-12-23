@@ -161,10 +161,48 @@ const isGreeting = text => GREETING.test(text.toLowerCase().normalize('NFD').rep
 const WELCOME = 'Oi! Pergunte algo sobre os seus documentos e eu mostro a resposta com a página de onde ela saiu.'
 const localAnswer = text => ({ text, hits: [] })
 
-async function getAnswer(question) {
+async function getAnswer(question, onText) {
   if (isGreeting(question)) return localAnswer(WELCOME)
   if (question.length < 3) return localAnswer('Escreva uma pergunta um pouco mais completa.')
-  return api('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) })
+  let res
+  try { res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) }) }
+  catch { throw new Error('Sem conexão com o servidor.') }
+  if (!res.ok) throw new Error('Algo deu errado. Veja o log do servidor.')
+
+  // Uma linha de JSON por atualização. A última é a resposta definitiva.
+  let buffer = '', last = null
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const lines = (buffer + value).split('\n')
+      buffer = lines.pop()
+      for (const line of lines) { last = JSON.parse(line); if (last.status === 'respondendo') onText(last.text) }
+    }
+  } catch { throw new Error('A conexão com o servidor caiu no meio da resposta.') }
+  if (!last || last.status === 'respondendo') throw new Error('A resposta foi interrompida. Tente de novo.')
+  return last
+}
+
+// O texto chega em blocos; aqui ele aparece em ritmo constante, letra por letra.
+function typewriter(node) {
+  const instant = matchMedia('(prefers-reduced-motion: reduce)').matches
+  let target = '', shown = 0, timer = null, finish = null
+  const step = () => {
+    shown = instant ? target.length : Math.min(target.length, shown + 2)
+    node.textContent = target.slice(0, shown)
+    $('log').scrollTop = $('log').scrollHeight
+    if (shown >= target.length) { clearInterval(timer); timer = null; finish?.() }
+  }
+  return {
+    set(text) {
+      if (!text.startsWith(target.slice(0, shown))) shown = 0  // a resposta final mudou o texto
+      target = text
+      timer ??= setInterval(step, 24)
+    },
+    done: () => new Promise(resolve => { timer ? finish = resolve : resolve() }),
+  }
 }
 
 function answerBubble({ answer: a, error }) {
@@ -211,7 +249,13 @@ $('form').onsubmit = async e => {
   openMenu(false)
   $('q').value = ''
   $('send').disabled = $('clear').disabled = true
-  try { turn.answer = await getAnswer(turn.question) }
+  pending.setAttribute('aria-busy', 'true')  // leitor de tela espera o texto completo
+  const typing = typewriter(pending.firstChild)
+  try {
+    turn.answer = await getAnswer(turn.question, typing.set)
+    typing.set(turn.answer.text)
+    await typing.done()
+  }
   catch (err) { turn.error = err.message }
   const done = answerBubble(turn)
   pending.replaceWith(done)

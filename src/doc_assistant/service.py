@@ -1,6 +1,7 @@
 """Orquestra o fluxo. API e linha de comando usam esta mesma classe."""
 import hashlib
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 from .config import Settings
@@ -76,22 +77,34 @@ class DocumentAssistant:
     # ---- Etapa 2: responder ----
 
     def ask(self, question: str) -> Answer:
+        """Resposta completa, de uma vez."""
+        *_, answer = self.ask_stream(question)
+        return answer
+
+    def ask_stream(self, question: str) -> Iterator[Answer]:
+        """Respostas parciais conforme o LLM escreve; a última é a definitiva."""
         query = self.embedder.encode([question])[0]
         hits = self.store.search(query, self.embedder.name, self.settings.top_k, self.settings.min_score)
         if not hits:  # nada relevante: nem gasta tokens
-            return Answer("nao_encontrada", NOT_FOUND)
+            yield Answer("nao_encontrada", NOT_FOUND)
+            return
 
+        response, cited = None, []
         try:
-            response = self.llm.answer(SYSTEM_PROMPT, build_prompt(question, hits))
+            for response in self.llm.stream(SYSTEM_PROMPT, build_prompt(question, hits)):
+                # Só aceita fontes que existem de verdade; sem fonte, nada é mostrado.
+                cited = [hits[n - 1] for n in dict.fromkeys(response.sources) if 1 <= n <= len(hits)]
+                if response.found and cited and response.answer:
+                    yield Answer("respondendo", response.answer, cited)
         except LLMError as exc:  # sem LLM, a busca ainda é útil
-            return Answer("sem_llm", f"{exc} Estes são os trechos mais próximos da pergunta.", hits)
+            yield Answer("sem_llm", f"{exc} Estes são os trechos mais próximos da pergunta.", hits)
+            return
 
         usage = {"input_tokens": response.input_tokens, "output_tokens": response.output_tokens}
-        # Só aceita fontes que existem de verdade; sem fonte, não há resposta.
-        cited = [hits[n - 1] for n in dict.fromkeys(response.sources) if 1 <= n <= len(hits)]
-        if not response.found or not cited:
-            return Answer("nao_encontrada", NOT_FOUND, **usage)
-        return Answer("respondida", response.answer, cited, **usage)
+        if response.found and cited:
+            yield Answer("respondida", response.answer, cited, **usage)
+        else:
+            yield Answer("nao_encontrada", NOT_FOUND, **usage)
 
     def delete(self, document_id: str) -> bool:
         deleted = self.store.delete(document_id)

@@ -46,7 +46,7 @@ class IngestResult:
 
 @dataclass
 class Answer:
-    status: str  # "respondida", "nao_encontrada" ou "sem_llm"
+    status: str  # "respondendo" (parcial), "respondida", "nao_encontrada" ou "sem_llm"
     text: str
     hits: list[SearchHit] = field(default_factory=list)
     input_tokens: int = 0

@@ -73,6 +73,7 @@ Testes: `python -m pytest`
 - **Resposta verificável:** o LLM devolve JSON com os trechos usados. Fonte inexistente é rejeitada.
 - **Texto de PDF é dado, não instrução:** o prompt separa os dois. Isso reduz o risco de *prompt injection*, mas não o elimina.
 - **Resposta literal:** o prompt proíbe contas e deduções. Nos testes, o modelo mais leve chegou a deduzir um limite que o documento não dizia.
+- **Resposta em tempo real:** o texto aparece enquanto o Gemini escreve, mas só depois que a fonte foi conferida.
 - **Falha do LLM:** há nova tentativa em limite de uso, instabilidade ou chamada sem resposta (8 s). Se persistir, a tela mostra os trechos encontrados.
 
 ## Limitações e próximos passos

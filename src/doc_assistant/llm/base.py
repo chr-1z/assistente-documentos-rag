@@ -1,4 +1,5 @@
 """Contrato que qualquer LLM precisa cumprir. O resto do código só conhece isto."""
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -17,4 +18,9 @@ class LLMError(Exception):
 
 
 class LLMClient(Protocol):
-    def answer(self, system: str, prompt: str) -> LLMResponse: ...
+    def stream(self, system: str, prompt: str) -> Iterator[LLMResponse]:
+        """Entrega a resposta conforme ela é gerada.
+
+        Cada item traz todo o texto até ali; o último é a resposta completa.
+        """
+        ...

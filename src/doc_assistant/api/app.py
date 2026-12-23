@@ -1,9 +1,11 @@
 """Camada HTTP: valida a entrada, chama o serviço e formata a saída."""
+import json
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..ingestion.extractors import ExtractionError
@@ -54,6 +56,13 @@ def create_app(assistant: DocumentAssistant | None = None) -> FastAPI:
     @app.post("/api/ask")
     def ask(body: Question):
         return assistant.ask(body.question.strip())
+
+    @app.post("/api/ask/stream")
+    def ask_stream(body: Question):
+        """Uma linha de JSON por atualização; a última traz a resposta definitiva."""
+        answers = assistant.ask_stream(body.question.strip())
+        lines = (json.dumps(asdict(a), ensure_ascii=False) + "\n" for a in answers)
+        return StreamingResponse(lines, media_type="application/x-ndjson")
 
     return app
 

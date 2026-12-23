@@ -74,9 +74,8 @@ def check(settings: Settings) -> int:
             raise RuntimeError(f"idioma '{settings.ocr_lang}' não instalado no Tesseract")
 
     def llm():
-        GeminiClient(settings.gemini_api_key, settings.gemini_model).answer(
-            "Responda found=true, answer='ok' e sources=[1].", "teste"
-        )
+        client = GeminiClient(settings.gemini_api_key, settings.gemini_model)
+        list(client.stream("Responda found=true, sources=[1] e answer='ok'.", "teste"))
 
     ok = True
     for label, test in (

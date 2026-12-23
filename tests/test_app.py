@@ -1,4 +1,5 @@
 """PDFs, OCR, SQLite e API são reais. Só o modelo de embeddings e o LLM são simulados."""
+import json
 import re
 import unicodedata
 import zlib
@@ -47,11 +48,13 @@ class FakeLLM:
         self.prompts = []
         self.response = LLMResponse(True, "ok", [1], 100, 10)
 
-    def answer(self, system, prompt):
+    def stream(self, system, prompt):
         self.prompts.append(prompt)
         if isinstance(self.response, Exception):
             raise self.response
-        return self.response
+        full = self.response
+        yield LLMResponse(full.found, full.answer[:1], full.sources)
+        yield full
 
 
 @pytest.fixture
@@ -116,15 +119,16 @@ def test_llm_down_still_returns_excerpts(assistant):
 
 
 def gemini_with(*results):
+    """Cada resultado é uma chamada: uma exceção, ou os pedaços de texto da resposta."""
     results, waits = list(results), []
 
-    def generate_content(**_):
-        result = results.pop(0)
-        if isinstance(result, Exception):
-            raise result
-        return result
+    def generate_content_stream(**_):
+        for part in results.pop(0):
+            if isinstance(part, Exception):
+                raise part
+            yield SimpleNamespace(text=part, usage_metadata=None)
 
-    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=generate_content_stream))
     return GeminiClient("chave", "modelo", client=client, sleep=waits.append), waits
 
 
@@ -132,27 +136,56 @@ def api_error(code):
     return errors.APIError(code, {"error": {"message": "x", "status": "x"}})
 
 
+GOOD = ['{"found": true, "sour', 'ces": [1], "answer": "até ', 'três dias"}']
+
+
+def test_gemini_streams_text_only_after_sources():
+    client, _ = gemini_with(GOOD)
+    responses = list(client.stream("s", "p"))
+    assert [r.answer for r in responses] == ["até ", "até três dias", "até três dias"]
+    assert all(r.sources == [1] for r in responses)
+
+
 def test_gemini_retries_on_rate_limit():
-    good = SimpleNamespace(text='{"found": true, "answer": "ok", "sources": [1]}', usage_metadata=None)
-    client, waits = gemini_with(api_error(429), good)
-    assert client.answer("s", "p").answer == "ok"
+    client, waits = gemini_with([api_error(429)], GOOD)
+    assert list(client.stream("s", "p"))[-1].answer == "até três dias"
     assert waits == [RETRY_WAITS[0]]
 
 
 def test_gemini_does_not_retry_bad_key():
-    client, waits = gemini_with(api_error(400))
+    client, waits = gemini_with([api_error(400)])
     with pytest.raises(LLMError):
-        client.answer("s", "p")
+        list(client.stream("s", "p"))
     assert waits == []
 
 
 def test_gemini_retries_once_when_call_hangs():
-    good = SimpleNamespace(text='{"found": true, "answer": "ok", "sources": [1]}', usage_metadata=None)
-    client, _ = gemini_with(httpx2.ReadTimeout("x"), good)
-    assert client.answer("s", "p").answer == "ok"
-    client, _ = gemini_with(httpx2.ReadTimeout("x"), httpx2.ReadTimeout("x"))
+    client, _ = gemini_with([httpx2.ReadTimeout("x")], GOOD)
+    assert list(client.stream("s", "p"))[-1].answer == "até três dias"
+    client, _ = gemini_with([httpx2.ReadTimeout("x")], [httpx2.ReadTimeout("x")])
     with pytest.raises(LLMError):
-        client.answer("s", "p")
+        list(client.stream("s", "p"))
+
+
+def test_gemini_interrupted_midway_is_reported():
+    client, _ = gemini_with([*GOOD[:2], httpx2.ReadTimeout("x")])
+    with pytest.raises(LLMError):
+        list(client.stream("s", "p"))
+
+
+def test_stream_never_shows_text_without_valid_source(assistant):
+    assistant.ingest(DIGITAL.read_bytes(), DIGITAL.name)
+    assistant.llm.response = LLMResponse(True, "inventado", [99])
+    assert [a.status for a in assistant.ask_stream("Como pedir férias pelo portal?")] == ["nao_encontrada"]
+
+
+def test_api_streams_partial_then_final(assistant):
+    assistant.ingest(DIGITAL.read_bytes(), DIGITAL.name)
+    response = TestClient(create_app(assistant)).post("/api/ask/stream", json={"question": "Como pedir férias?"})
+    lines = [json.loads(line) for line in response.text.splitlines()]
+    assert [(a["status"], a["text"]) for a in lines] == [
+        ("respondendo", "o"), ("respondendo", "ok"), ("respondida", "ok"),
+    ]
 
 
 def test_api_full_flow(assistant):
