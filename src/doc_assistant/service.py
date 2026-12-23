@@ -11,7 +11,7 @@ from .knowledge.embedder import Embedder, LocalEmbedder
 from .knowledge.store import KnowledgeStore
 from .llm.base import LLMClient, LLMError
 from .llm.gemini import GeminiClient
-from .models import Answer, IngestResult, SearchHit
+from .models import REVIEW_BELOW, Answer, IngestResult, SearchHit
 
 log = logging.getLogger(__name__)
 
@@ -65,8 +65,12 @@ class DocumentAssistant:
                 document_id, name, pages=len(pages),
                 ocr_pages=sum(p.source == "ocr" for p in pages),
                 chunks=len(chunks), from_cache=False,
+                review_pages=sum((p.ocr_confidence or 100) < REVIEW_BELOW for p in pages if p.source == "ocr"),
             )
             self.store.save(result, self.embedder.name, chunks, vectors)
+            # Mesmo nome é nova versão. A antiga só sai agora, com a nova já gravada.
+            for old_id in self.store.other_versions(result):
+                result.replaced = self.delete(old_id) or result.replaced
         except Exception:
             if is_new_file:
                 path.unlink(missing_ok=True)

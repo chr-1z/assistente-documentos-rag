@@ -35,12 +35,14 @@ aside{background:var(--menu);padding:24px 20px;overflow-y:auto}
 .notice{padding:11px 14px;border:1px solid;border-radius:10px;text-align:center;font-size:14.5px;font-weight:600;line-height:1.4;overflow-wrap:anywhere;box-shadow:0 4px 14px rgb(14 18 33/.14)}
 .notice.busy{background:#e2f1f8;border-color:#9cc9de;color:#004c68}
 .notice.ok{background:#ddf5e4;border-color:#8fd0a4;color:#14532d}
+.notice.warn{background:#fdf0dc;border-color:#e6bf85;color:#7a4206}
 .notice.removed,.notice.err{background:#fde4e4;border-color:#eba9a9;color:#8f1a1a}
 #docs{list-style:none;margin:0;padding:0}
 #docs li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
 #docs div{overflow-wrap:anywhere}
 #docs small,#docs .x{color:var(--muted)}
 #docs .x{padding:2px 0;font-size:13.5px}
+#docs .tag{margin:4px 0 2px;width:fit-content;display:block}
 
 #menu{display:none}
 
@@ -167,17 +169,25 @@ async function loadDocs() {
   $('docs').replaceChildren(...docs.map(d => {
     const li = el('li'), info = el('div', '', d.name), del = el('button', 'x', 'Remover')
     info.append(el('small', '', `${n(d.pages, 'página', 'páginas')}, ${d.ocr_pages} com OCR, ${n(d.chunks, 'trecho', 'trechos')}`))
+    if (d.review_pages) info.append(el('span', 'tag ocr', `${n(d.review_pages, 'página', 'páginas')} para conferir`))
     del.setAttribute('aria-label', `Remover ${d.name}`)
     del.onclick = async () => {
+      del.disabled = true  // clique duplo não vira erro
       try {
         await api(`/api/documents/${d.id}`, { method: 'DELETE' })
         await loadDocs()
         notify(`${d.name} removido.`, 'removed')
-      } catch (e) { notify(e.message, 'err') }
+      } catch (e) { del.disabled = false; notify(e.message, 'err') }
     }
     li.append(info, del)
     return li
   }))
+}
+
+function uploadMessage(name, r) {
+  if (r.from_cache) return r.name === name ? `${name} já estava na base.` : `${name} tem o mesmo conteúdo de ${r.name}, que já está na base.`
+  const done = r.replaced ? `${name} substituiu a versão anterior.` : `${name} adicionado.`
+  return r.review_pages ? `${done} Leitura ruim em ${n(r.review_pages, 'página', 'páginas')}: confira o original.` : done
 }
 
 async function upload(files) {
@@ -189,7 +199,7 @@ async function upload(files) {
     try {
       const r = await api('/api/documents', { method: 'POST', body: form })
       await loadDocs()
-      notify(r.from_cache ? `${r.name} já estava na base.` : `${r.name} adicionado.`, 'ok', notice)
+      notify(uploadMessage(file.name, r), r.review_pages ? 'warn' : 'ok', notice)
     } catch (e) { notify(`${file.name}: ${e.message}`, 'err', notice) }
   }
   $('file').disabled = false
@@ -237,8 +247,9 @@ function typewriter(node) {
   let target = '', shown = 0, timer = null, finish = null
   const step = () => {
     shown = instant ? target.length : Math.min(target.length, shown + 2)
+    const log = $('log'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60
     node.textContent = target.slice(0, shown)
-    $('log').scrollTop = $('log').scrollHeight
+    if (atEnd) log.scrollTop = log.scrollHeight  // quem rolou para cima fica onde está
     if (shown >= target.length) { clearInterval(timer); timer = null; finish?.() }
   }
   return {
@@ -260,7 +271,7 @@ function answerBubble({ answer: a, error }) {
     link.href = `/api/documents/${chunk.document_id}/file#page=${chunk.page}`
     link.target = '_blank'
     card.append(link)
-    if (chunk.source === 'ocr') card.append(el('span', 'tag ocr', `OCR, confiança ${Math.round(chunk.ocr_confidence)}%`))
+    if (chunk.source === 'ocr') card.append(el('span', 'tag ocr', `OCR, confiança ${Math.round(chunk.ocr_confidence)}%${chunk.needs_review ? ', confira no original' : ''}`))
     const details = el('details')
     details.append(el('summary', '', 'Ver trecho'), el('p', '', chunk.text), el('small', '', `Similaridade ${score.toFixed(2)}`))
     card.append(details)
