@@ -72,8 +72,8 @@ Testes: `python -m pytest`
 | Dados lidos corretamente | Antes | Depois |
 |---|---|---|
 | Todas as páginas | 80 de 150 | 131 de 150 |
-| Carta e duas colunas | 54 de 100 | 99 de 100 |
-| Tabela | 26 de 50 | 32 de 50 |
+| Carta e duas colunas | 58 de 100 | 99 de 100 |
+| Tabela | 22 de 50 | 32 de 50 |
 
 - **A confiança não basta.** Antes do conserto, a carta apagada saiu com 81% de erro e 93% de confiança: o Tesseract acertou o que leu e pulou o resto. Por isso a imagem é consertada antes, em vez de só confiar no alerta.
 - **Tabelas continuam fracas.** Em algumas, endireitar a página até aumentou o erro.
