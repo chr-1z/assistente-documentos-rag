@@ -1,4 +1,5 @@
 """PDFs, OCR, SQLite e API são reais. Só o modelo de embeddings e o LLM são simulados."""
+import io
 import json
 import re
 import unicodedata
@@ -8,14 +9,18 @@ from types import SimpleNamespace
 
 import httpx2
 import numpy as np
+import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors
+from PIL import Image, ImageFilter
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
 
 from doc_assistant.api.app import create_app
 from doc_assistant.config import Settings
 from doc_assistant.ingestion.chunking import split_text
-from doc_assistant.ingestion.extractors import extract_pages
+from doc_assistant.ingestion.extractors import ExtractionError, extract_pages
 from doc_assistant.knowledge.store import KnowledgeStore
 from doc_assistant.llm.base import LLMError, LLMResponse
 from doc_assistant.llm.gemini import RETRY_WAITS, GeminiClient
@@ -73,6 +78,71 @@ def test_scanned_pdf_goes_through_ocr():
 def test_digital_pdf_skips_ocr():
     pages = extract_pages(DIGITAL)
     assert [(p.page, p.source) for p in pages] == [(1, "nativo"), (2, "nativo")]
+
+
+def scan_page(damage=lambda image: image, stamp=""):
+    """O contrato de exemplo, com um defeito, em um PDF que é só imagem (e talvez um carimbo digital)."""
+    image = damage(pdfium.PdfDocument(SCANNED)[0].render(scale=200 / 72, grayscale=True).to_pil())
+    out = io.BytesIO()
+    size = [pixels * 72 / 200 for pixels in image.size]
+    c = canvas.Canvas(out, pagesize=size)
+    c.drawImage(ImageReader(image), 0, 0, *size)
+    c.setFont("Helvetica", 7)
+    c.drawString(20, 10, stamp)
+    c.save()
+    return out.getvalue()
+
+
+def shadow(image):
+    a = np.asarray(image, np.float32)
+    return Image.fromarray((130 + a / 255 * 60 - np.linspace(0, 40, a.shape[0])[:, None]).astype(np.uint8))
+
+
+def ruined(image):
+    return image.resize((image.width // 5, image.height // 5)).resize(image.size).filter(ImageFilter.GaussianBlur(3))
+
+
+@pytest.mark.parametrize("damage", [
+    lambda i: i.rotate(90, expand=True),
+    lambda i: i.rotate(180),
+    lambda i: i.rotate(3.7, expand=True, fillcolor=255),
+    lambda i: i.rotate(-6, expand=True, fillcolor=255),
+    shadow,
+], ids=["girada 90", "girada 180", "inclinada 3,7", "inclinada -6", "sombra"])
+def test_damaged_scan_is_fixed_before_ocr(tmp_path, damage):
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(scan_page(damage))
+    [page] = extract_pages(path)
+    assert "2.350,00" in page.text and "60 dias" in page.text
+
+
+def test_digital_stamp_does_not_hide_the_scan(tmp_path):
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(scan_page(stamp="Protocolo 123 - Recebido em 12/09/2026"))
+    [page] = extract_pages(path)
+    assert page.source == "ocr" and "2.350,00" in page.text
+
+
+def test_unreadable_page_asks_for_review(assistant):
+    result = assistant.ingest(scan_page(ruined), "ruim.pdf")
+    assert result.review_pages == 1
+    assert assistant.store.list_documents()[0]["review_pages"] == 1
+    assert assistant.ingest(SCANNED.read_bytes(), "bom.pdf").review_pages == 0
+
+
+def test_same_name_replaces_old_version(assistant):
+    old = assistant.ingest(DIGITAL.read_bytes(), "guia.pdf")
+    new = assistant.ingest(SCANNED.read_bytes(), "guia.pdf")
+    assert new.replaced and not old.replaced
+    assert [d["id"] for d in assistant.store.list_documents()] == [new.document_id]
+    assert not assistant.file_path(old.document_id).exists()
+
+
+def test_broken_new_version_keeps_the_old_one(assistant):
+    old = assistant.ingest(DIGITAL.read_bytes(), "guia.pdf")
+    with pytest.raises(ExtractionError):
+        assistant.ingest(b"%PDF-1.4 quebrado", "guia.pdf")
+    assert [d["id"] for d in assistant.store.list_documents()] == [old.document_id]
 
 
 def test_chunks_overlap_and_keep_every_word():

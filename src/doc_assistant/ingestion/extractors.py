@@ -7,11 +7,14 @@ import threading
 from pathlib import Path
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 import pytesseract
 
-from ..models import PageText
+from ..models import REVIEW_BELOW, PageText
+from .imaging import clean_page
 
 MIN_NATIVE_CHARS = 20  # menos que isso: tratamos a página como imagem
+STAMP_CHARS = 500  # página que é uma foto, com até isso de texto digital: pode ser só um carimbo
 OCR_DPI = 300
 
 # O PDFium não é seguro para uso simultâneo, e a API atende em várias threads.
@@ -48,14 +51,36 @@ def extract_pages(pdf_path: Path, ocr_lang: str = "por", max_pages: int = 100) -
 
 def _extract_page(page, number: int, ocr_lang: str) -> PageText:
     native = page.get_textpage().get_text_bounded().strip()
-    if len(native) >= MIN_NATIVE_CHARS:
+    maybe_stamp = len(native) < STAMP_CHARS and _is_photo(page)
+    if len(native) >= MIN_NATIVE_CHARS and not maybe_stamp:
         return PageText(number, native, "nativo")
 
     image = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()
-    text, confidence = _run_ocr(image, ocr_lang)
-    if not text:  # página só com um título curto, por exemplo
+    text, confidence = _read_image(image, ocr_lang)
+    if len(text) <= len(native) * 1.2:  # o OCR não achou nada além do texto digital
         return PageText(number, native, "nativo")
     return PageText(number, text, "ocr", confidence)
+
+
+def _is_photo(page) -> bool:
+    """Uma imagem cobre quase toda a página?"""
+    area = page.get_width() * page.get_height()
+    for image in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+        left, bottom, right, top = image.get_bounds()
+        if (right - left) * (top - bottom) >= 0.8 * area:
+            return True
+    return False
+
+
+def _read_image(image, lang: str) -> tuple[str, float | None]:
+    """Lê a página. Se a confiança for baixa, ela pode estar girada: tenta as outras posições."""
+    best = _run_ocr(clean_page(image), lang)
+    for angle in (90, 180, 270):
+        if best[1] is not None and best[1] >= REVIEW_BELOW:
+            break
+        turned = _run_ocr(clean_page(image.rotate(angle, expand=True)), lang)
+        best = max(best, turned, key=lambda result: result[1] or 0)
+    return best
 
 
 def _run_ocr(image, lang: str) -> tuple[str, float | None]:
